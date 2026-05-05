@@ -1,0 +1,221 @@
+```{r}
+# =====================================================
+# 1. LOAD DATA
+# =====================================================
+
+# NOTE: Replace with relative path if using GitHub (e.g., "data/datalemnasfinal.csv")
+datosfinal <- read.csv("C:\\Users\\angel\\Documents\\G y B\\datalemnasfinal.csv")
+
+# A = ambient temperature | C = incubator temperature
+str(datosfinal)
+summary(datosfinal)
+dim(datosfinal)
+names(datosfinal)
+head(datosfinal)
+
+```
+
+```{r}
+# =====================================================
+# 2. DATA PREPROCESSING
+# =====================================================
+
+# Convert temperature to categorical variable
+datosfinal$temperatura <- as.factor(datosfinal$temperatura)
+
+# Replace commas with dots and convert to numeric
+datosfinal$area.foliar <- as.numeric(gsub(",", ".", datosfinal$area.foliar))
+datosfinal$longitud.raiz <- as.numeric(gsub(",", ".", datosfinal$longitud.raiz))
+
+# Verify structure after conversion
+str(datosfinal)
+summary(datosfinal)
+
+# Check missing values and unusual values
+any(is.na(datosfinal$area.foliar))
+any(is.na(datosfinal$longitud.raiz))
+any(datosfinal$longitud.raiz == 0)
+
+# Replace NA values with 0 
+# (biological assumption: absence of root or missing measurement)
+datosfinal$longitud.raiz[is.na(datosfinal$longitud.raiz)] <- 0
+datosfinal$area.foliar[is.na(datosfinal$area.foliar)] <- 0
+
+# =====================================================
+# 3. EXPLORATORY DATA ANALYSIS (EDA)
+# =====================================================
+
+# Base R boxplots
+boxplot(datosfinal$area.foliar ~ datosfinal$temperatura,
+        main="Leaf area by temperature",
+        xlab="Temperature",
+        ylab="Leaf area")
+
+boxplot(datosfinal$longitud.raiz ~ datosfinal$temperatura,
+        main="Root length by temperature",
+        xlab="Temperature",
+        ylab="Root length")
+
+# ggplot2 visualization
+library(ggplot2)
+
+max_area <- max(datosfinal$area.foliar, na.rm = TRUE)
+max_raiz <- max(datosfinal$longitud.raiz, na.rm = TRUE)
+
+# Detect outliers
+boxplot.stats(datosfinal$area.foliar)$out
+
+# ggplot boxplots
+ggplot(datosfinal, aes(x = temperatura, y = area.foliar)) +
+  geom_boxplot() +
+  labs(x = "Temperature", y = "Leaf area") +
+  theme_minimal()
+
+ggplot(datosfinal, aes(x = temperatura, y = longitud.raiz)) +
+  geom_boxplot() +
+  labs(x = "Temperature", y = "Root length") +
+  theme_minimal()
+
+#limits = c(min(datosfinal$area.foliar), max(datosfinal$area.foliar))
+table(training$temperatura, training$area.foliar)
+```
+
+```{r}
+# =====================================================
+# 4. TRAIN-TEST SPLIT
+# =====================================================
+
+set.seed(21)
+filas <- sample(1:nrow(datosfinal), 2630)
+
+training <- datosfinal[filas, ]
+testing  <- datosfinal[-filas, ]
+
+# =====================================================
+# 5. MODEL 1: LOGISTIC REGRESSION
+# =====================================================
+
+modelorl <- glm(temperatura ~ area.foliar + longitud.raiz,
+                data = training,
+                family = "binomial")
+
+# Predictions
+predicted <- predict(modelorl, newdata = testing, type = "response")
+predicted_class <- ifelse(predicted > 0.5, "C", "A")
+
+# Confusion matrix
+cm <- table(testing$temperatura, predicted_class)
+cm
+
+names(datosfinal)
+plot(datosfinal[, -c(1,2)])
+names(datosfinal)
+
+
+```
+
+```{r}
+# =====================================================
+# 6. MODEL EVALUATION (ROC - LOGISTIC REGRESSION)
+# =====================================================
+
+library(ROCR)
+
+pred <- prediction(predicted, testing$temperatura)
+
+# ROC curve
+curva_roc <- performance(pred, "tpr", "fpr")
+auc <- performance(pred, "auc")
+auc_value_rl <- auc@y.values[[1]]
+
+# Save ROC plot
+png("curva_ROC_logistic.png", width = 22, height = 22, units = "cm", res = 300)
+plot(curva_roc, col = "blue", lwd = 2, main = "ROC Curve - Logistic Regression")
+abline(a = 0, b = 1, col = "red", lty = 2)
+legend("bottomright", legend = paste("AUC =", round(auc_value_rl, 3)), bty = "n")
+dev.off()
+```
+
+```{r}
+# =====================================================
+# 7. MODEL 2: DECISION TREE
+# =====================================================
+
+library(party)
+
+modelodt <- ctree(temperatura ~ area.foliar + longitud.raiz, data = training)
+
+# Predict probabilities
+prediccionesdt <- predict(modelodt, newdata = testing, type = "prob")
+prediccionesdt <- t(sapply(prediccionesdt, as.matrix))[,2]
+
+preddt <- prediction(prediccionesdt, testing$temperatura)
+
+# ROC
+roc_dt <- performance(preddt, "tpr", "fpr")
+auc_dt <- performance(preddt, "auc")
+auc_value_dt <- auc_dt@y.values[[1]]
+
+png("curva_ROC_tree.png", width = 22, height = 22, units = "cm", res = 300)
+plot(roc_dt, col = "green", lwd = 2, main = "ROC Curve - Decision Tree")
+abline(a = 0, b = 1, col = "red", lty = 2)
+legend("bottomright", legend = paste("AUC =", round(auc_value_dt, 3)), bty = "n")
+dev.off()
+```
+
+```{r}
+# =====================================================
+# 8. MODEL 3: RANDOM FOREST
+# =====================================================
+
+library(randomForest)
+
+set.seed(42)
+modelorf <- randomForest(temperatura ~ area.foliar + longitud.raiz,
+                         data = training,
+                         ntree = 100)
+
+prediccionesrf <- predict(modelorf, newdata = testing, type = "prob")[,2]
+
+preddt_rf <- prediction(prediccionesrf, testing$temperatura)
+
+roc_rf <- performance(preddt_rf, "tpr", "fpr")
+auc_rf <- performance(preddt_rf, "auc")
+auc_value_rf <- auc_rf@y.values[[1]]
+
+png("curva_ROC_rf.png", width = 22, height = 22, units = "cm", res = 300)
+plot(roc_rf, col = "purple", lwd = 2, main = "ROC Curve - Random Forest")
+abline(a = 0, b = 1, col = "red", lty = 2)
+legend("bottomright", legend = paste("AUC =", round(auc_value_rf, 3)), bty = "n")
+dev.off()
+```
+
+```{r}
+# =====================================================
+# 9. MODEL COMPARISON
+# =====================================================
+
+plot(roc_rf, col = "purple", lwd = 2, main = "ROC Comparison")
+plot(roc_dt, col = "green", lwd = 2, add = TRUE)
+plot(curva_roc, col = "blue", lwd = 2, add = TRUE)
+
+abline(a = 0, b = 1, col = "black", lty = 2)
+
+legend("bottomright",
+       legend = c(
+         paste("Random Forest (AUC =", round(auc_value_rf, 3), ")"),
+         paste("Decision Tree (AUC =", round(auc_value_dt, 3), ")"),
+         paste("Logistic Regression (AUC =", round(auc_value_rl, 3), ")")
+       ),
+       col = c("purple", "green", "blue"),
+       lwd = 2,
+       bty = "n")
+```
+
+
+
+
+
+
+
+
